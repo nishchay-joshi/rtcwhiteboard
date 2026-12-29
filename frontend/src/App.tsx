@@ -1,8 +1,5 @@
-import Whiteboard from "./components/whiteboard.tsx";
-import './App.css'
+import Whiteboard from "./components/whiteboard/Whiteboard";
 
-function App() {
+export default function App() {
   return <Whiteboard />;
 }
-
-export default App
