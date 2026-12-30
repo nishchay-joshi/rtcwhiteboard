@@ -5,6 +5,9 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
+// Layers, lowest first. Each may import from the ones before it, never after.
+const layers = ['core', 'canvas', 'services', 'app', 'ui']
+
 export default defineConfig([
   globalIgnores(['dist']),
   {
@@ -19,4 +22,15 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  ...layers.slice(0, -1).map((layer, i) => ({
+    files: [`src/${layer}/**/*.{ts,tsx}`],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: layers.slice(i + 1).map((above) => ({
+          group: [`**/${above}/*`],
+          message: `${layer}/ sits below ${above}/ and must not import from it.`,
+        })),
+      }],
+    },
+  })),
 ])
