@@ -20,7 +20,26 @@ function measurer(font: string) {
   return ctx;
 }
 
+/** How many characters fit, at least one. Only measures about as much as that. */
+function fits(m: CanvasRenderingContext2D, text: string, max: number): number {
+  let low = 1;
+  let high = 16;
+  while (high < text.length && m.measureText(text.slice(0, high)).width <= max) {
+    low = high;
+    high *= 2;
+  }
+  high = Math.min(high, text.length);
+  if (m.measureText(text.slice(0, high)).width <= max) return high;
+  while (high - low > 1) {
+    const mid = (low + high) >> 1;
+    if (m.measureText(text.slice(0, mid)).width <= max) low = mid;
+    else high = mid;
+  }
+  return low;
+}
+
 export function wrap(text: string, font: string, max: number): string[] {
+  if (max === Infinity) return text.split("\n");
   const m = measurer(font);
   const out: string[] = [];
   for (const paragraph of text.split("\n")) {
@@ -33,9 +52,7 @@ export function wrap(text: string, font: string, max: number): string[] {
         line = token.trimStart();
       }
       // break words that are wider than the box on their own
-      while (line.length > 1 && m.measureText(line).width > max) {
-        let cut = line.length - 1;
-        while (cut > 1 && m.measureText(line.slice(0, cut)).width > max) cut--;
+      for (let cut = fits(m, line, max); cut < line.length; cut = fits(m, line, max)) {
         out.push(line.slice(0, cut));
         line = line.slice(cut);
       }
@@ -53,7 +70,7 @@ export function layoutText(e: Element): TextLayout | null {
   let size = e.fontSize;
   let width: number;
   if (e.type === "text") width = e.autoWidth ? Infinity : e.w;
-  else if (e.type === "sticky") width = e.w - STICKY_PAD * 2;
+  else if (e.type === "sticky") width = Math.max(20, e.w - STICKY_PAD * 2);
   else if (isLinear(e)) width = Math.max(120, e.w * 0.8);
   else if (e.type === "frame") return null;
   else width = Math.max(20, e.w * (e.type === "rectangle" ? 1 : 0.7) - 16);
@@ -61,9 +78,20 @@ export function layoutText(e: Element): TextLayout | null {
   let lines = wrap(e.text, fontOf(e, size), width);
   if (e.type === "sticky") {
     // shrink to fit, like a real sticky note
-    while (size > 9 && lines.length * size * LINE_HEIGHT > e.h - STICKY_PAD * 2) {
-      size -= 1;
+    const fitsAt = (next: number) => {
+      size = next;
       lines = wrap(e.text, fontOf(e, size), width);
+      return lines.length * size * LINE_HEIGHT <= e.h - STICKY_PAD * 2;
+    };
+    if (!fitsAt(size)) {
+      let low = Math.min(9, size);
+      let high = size;
+      while (high - low > 1) {
+        const middle = Math.floor((low + high) / 2);
+        if (fitsAt(middle)) low = middle;
+        else high = middle;
+      }
+      fitsAt(low);
     }
   }
   const height = lines.length * size * LINE_HEIGHT;
@@ -72,7 +100,7 @@ export function layoutText(e: Element): TextLayout | null {
   if (e.type === "text") return { lines, size, x: 0, y: 0, width: boxW, align: e.align };
   let cx = e.w / 2;
   let cy = e.h / 2;
-  if (isLinear(e) && e.points) {
+  if (isLinear(e) && e.points && e.points.length > 1) {
     const [a, b] = [e.points[0], e.points[e.points.length - 1]];
     cx = (a.x + b.x) / 2 + (e.bend?.x ?? 0);
     cy = (a.y + b.y) / 2 + (e.bend?.y ?? 0);

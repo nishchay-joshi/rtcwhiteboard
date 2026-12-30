@@ -8,6 +8,8 @@ export const HANDLE_DIRS: Partial<Record<HandleId, [number, number]>> = {
   nw: [-1, -1], n: [0, -1], ne: [1, -1], e: [1, 0], se: [1, 1], s: [0, 1], sw: [-1, 1], w: [-1, 0],
 };
 
+const fontSize = (size: number) => Math.min(1000, Math.max(6, size));
+
 const scalePoints = (pts: Point[] | undefined, sx: number, sy: number, w: number, h: number) =>
   pts?.map((p) => ({ x: sx < 0 ? w + p.x * sx : p.x * sx, y: sy < 0 ? h + p.y * sy : p.y * sy }));
 
@@ -50,7 +52,7 @@ export function resizeSingle(e: Element, handle: HandleId, world: Point, keepRat
   if (e.type === "text") {
     if (hx && !hy && !keepRatio) next = fitText({ ...next, autoWidth: false });
     else {
-      next = fitText({ ...next, fontSize: Math.max(6, e.fontSize * Math.abs(sy)), w: e.w * Math.abs(sx) });
+      next = fitText({ ...next, fontSize: fontSize(e.fontSize * Math.abs(sy)), w: e.w * Math.abs(sx) });
       next = { ...next, x: c.x - next.w / 2, y: c.y - next.h / 2 };
     }
   }
@@ -91,7 +93,7 @@ export function resizeMany(list: Element[], box: Bounds, handle: HandleId, p: Po
         bend: e.bend && { x: e.bend.x * sx, y: e.bend.y * sy },
       };
       if (e.type === "text") {
-        next = fitText({ ...next, fontSize: Math.max(6, e.fontSize * Math.abs(sy)) });
+        next = fitText({ ...next, fontSize: fontSize(e.fontSize * Math.abs(sy)) });
         next = { ...next, x: nc.x - next.w / 2, y: nc.y - next.h / 2 };
       }
       return [e.id, next];

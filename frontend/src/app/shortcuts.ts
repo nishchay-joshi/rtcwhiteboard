@@ -9,6 +9,12 @@ const typing = (t: EventTarget | null) =>
 
 const ARROWS: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
 
+/** Menus and dialogs have keys of their own. */
+const inDialog = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest(".menu, .popover, [role=dialog]");
+
+const isFocusedButton = (t: EventTarget | null) =>
+  t instanceof HTMLElement && ["BUTTON", "A"].includes(t.tagName) && t.matches(":focus-visible");
+
 export function useShortcuts(app: App) {
   useEffect(() => {
     const { store, ui, controller } = app;
@@ -30,6 +36,9 @@ export function useShortcuts(app: App) {
         } else if (key === "escape") ui.set({ presenting: null, tool: "select" });
         return;
       }
+
+      if ((state.help || state.menu || inDialog(e.target)) && key !== "escape") return;
+      if ((e.code === "Space" || key === "enter") && isFocusedButton(e.target)) return;
 
       if (e.code === "Space") {
         e.preventDefault();

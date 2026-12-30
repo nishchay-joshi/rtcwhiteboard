@@ -111,7 +111,7 @@ export function isElement(v: unknown): v is Element {
     typeof e.fill === "string" &&
     (e.points === undefined || (Array.isArray(e.points) && e.points.every((p) => p && finite(p.x, p.y)))) &&
     // only inline images: a board file must never make the browser call out to a server
-    (e.src === undefined || (typeof e.src === "string" && e.src.startsWith("data:image/")))
+    (e.src === undefined || (typeof e.src === "string" && e.src.startsWith("data:image/") && e.src.length < 8_000_000))
   );
 }
 

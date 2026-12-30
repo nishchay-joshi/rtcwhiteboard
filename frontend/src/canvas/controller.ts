@@ -10,6 +10,7 @@ import { nextZ, type BoardStore } from "../core/store";
 import { recognize } from "../core/recognize";
 import { drawBackground, drawElement, images, onImageLoad, THEMES } from "./render";
 import type { UIStore } from "../core/uiStore";
+import type { Peer, PresenceStore } from "../core/presence";
 import { HANDLE_DIRS, resizeMany, resizeSingle, rotateMany, type HandleId } from "./transform";
 import { snapBox, type Guide } from "./snapping";
 
@@ -30,6 +31,8 @@ type Gesture =
   | { kind: "erase"; ids: Set<string>; last: Point }
   | { kind: "laser" };
 
+type Trail = { p: Point; t: number }[];
+
 const snapValue = (v: number) => Math.round(v / GRID) * GRID;
 
 export class Controller {
@@ -39,7 +42,12 @@ export class Controller {
   private draft: Element | null = null;
   private marquee: Bounds | null = null;
   private guides: Guide[] = [];
-  private laser: { p: Point; t: number }[] = [];
+  private laser: Trail = [];
+  private peerLasers = new Map<string, Trail>();
+  /** where each peer's cursor is drawn: it glides towards the last position we heard */
+  private cursors = new Map<string, Point>();
+  private pointer: Point | null = null;
+  private pageId = "";
   private bindHint: Element | null = null;
   private frame = 0;
   private cameraAnim = 0;
@@ -47,15 +55,23 @@ export class Controller {
 
   readonly store: BoardStore;
   readonly ui: UIStore;
+  readonly presence: PresenceStore;
 
-  constructor(store: BoardStore, ui: UIStore) {
+  constructor(store: BoardStore, ui: UIStore, presence: PresenceStore) {
     this.store = store;
     this.ui = ui;
+    this.presence = presence;
   }
 
   attach(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    const offs = [this.store.subscribe(this.invalidate), this.ui.subscribe(this.invalidate), onImageLoad(this.invalidate)];
+    const offs = [
+      this.store.subscribe(this.onBoardChange),
+      this.ui.subscribe(this.invalidate),
+      this.presence.subscribe(this.invalidate),
+      this.presence.onMove(this.onPeerMove),
+      onImageLoad(this.invalidate),
+    ];
     const observer = new ResizeObserver(this.invalidate);
     observer.observe(canvas);
     // wheel must be non-passive, otherwise ctrl+wheel zooms the whole page
@@ -172,6 +188,47 @@ export class Controller {
     }
   };
 
+  private onBoardChange = () => {
+    const { pageId } = this.store.getSnapshot();
+    // someone deleted the page we were drawing on: don't let the stroke land on another one
+    if (pageId !== this.pageId && this.gesture) this.abort();
+    this.pageId = pageId;
+    this.invalidate();
+  };
+
+  /** Show changed versions of some elements, touching only what this gesture changes about them. */
+  private previewEach(originals: Element[], next: Map<string, Element>) {
+    const edits = new Map(originals.map((o) => [o.id, differences(o, next.get(o.id)!)]));
+    this.store.preview((all) => all.map((x) => (edits.has(x.id) ? { ...x, ...edits.get(x.id) } : x)));
+  }
+
+  // ───────────────────────── other people ─────────────────────────
+
+  /** What to tell the others about this user. */
+  activity() {
+    const live = this.draft ? [this.draft] : this.store.previewed();
+    return { cursor: this.pointer, laser: this.gesture?.kind === "laser", live };
+  }
+
+  private onPeerMove = ({ id, presence }: Peer) => {
+    if (presence?.laser && presence.cursor) {
+      const trail = this.peerLasers.get(id) ?? [];
+      trail.push({ p: presence.cursor, t: performance.now() });
+      this.peerLasers.set(id, trail);
+    }
+    this.invalidate();
+  };
+
+  goTo(peer: Peer) {
+    const { presence } = peer;
+    if (!presence) return;
+    this.store.setPage(presence.page);
+    if (!presence.cursor) return;
+    const { w, h } = this.size();
+    const { zoom } = this.ui.get().camera;
+    this.animateTo({ zoom, x: w / 2 - presence.cursor.x * zoom, y: h / 2 - presence.cursor.y * zoom });
+  }
+
   // ───────────────────────── handles ─────────────────────────
 
   private selected() {
@@ -187,7 +244,7 @@ export class Controller {
     const zoom = this.ui.get().camera.zoom;
     const single = list.length === 1 ? list[0] : null;
 
-    if (single && isLinear(single) && single.points) {
+    if (single && isLinear(single) && single.points && single.points.length > 1) {
       const [a, b] = [single.points[0], single.points[single.points.length - 1]];
       const mid = { x: (a.x + b.x) / 2 + (single.bend?.x ?? 0), y: (a.y + b.y) / 2 + (single.bend?.y ?? 0) };
       return [
@@ -354,6 +411,7 @@ export class Controller {
     if (previous) this.pointers.set(e.pointerId, screen);
 
     const p = this.toWorldPoint(screen);
+    this.pointer = p;
     const g = this.gesture;
     if (!g) return this.updateCursor(p);
 
@@ -419,7 +477,7 @@ export class Controller {
         const map = g.originals.length === 1
           ? new Map([[g.originals[0].id, resizeSingle(g.originals[0], g.handle, q, e.shiftKey, e.altKey)]])
           : resizeMany(g.originals, g.box, g.handle, q, e.shiftKey, e.altKey);
-        this.store.preview((all) => all.map((x) => map.get(x.id) ?? x));
+        this.previewEach(g.originals, map);
         break;
       }
       case "rotate": {
@@ -430,7 +488,7 @@ export class Controller {
           delta = Math.round((base + delta) / step) * step - base;
         }
         const map = rotateMany(g.originals, g.pivot, delta);
-        this.store.preview((all) => all.map((x) => map.get(x.id) ?? x));
+        this.previewEach(g.originals, map);
         break;
       }
       case "endpoint":
@@ -543,7 +601,7 @@ export class Controller {
       const points = pts.map((pt, i) => (i === (atStart ? 0 : pts.length - 1) ? local : pt));
       next = { ...refit(o, points), ...(atStart ? { startBind: bind?.id } : { endBind: bind?.id }) };
     }
-    this.store.preview((all) => all.map((x) => (x.id === o.id ? next : x)));
+    this.previewEach([o], new Map([[o.id, next]]));
   }
 
   private erase(p: Point) {
@@ -587,12 +645,11 @@ export class Controller {
 
     switch (g.kind) {
       case "freehand": {
-        const found = g.magic ? recognize(g.points) : null;
-        if (found) this.addRecognized(draft!, g.points, found.type);
-        else {
-          const el = refit({ ...draft!, x: 0, y: 0, w: 0, h: 0 }, g.points);
-          this.store.change((all) => [...all, { ...el, z: nextZ(all) }]);
-        }
+        const ink = refit({ ...draft!, x: 0, y: 0, w: 0, h: 0 }, g.points);
+        this.store.change((all) => [...all, { ...ink, z: nextZ(all) }]);
+        // a second step, so one undo gives the original drawing back
+        const found = g.magic ? this.idealShape(g.points) : null;
+        if (found) this.store.change((all) => all.map((x) => (x.id === ink.id ? { ...found, id: x.id, z: x.z } : x)));
         break;
       }
       case "box": {
@@ -630,6 +687,10 @@ export class Controller {
     if (this.canvas) this.canvas.style.cursor = "";
     this.updateCursor(this.toWorldPoint(this.screenPoint(e)));
     this.invalidate();
+  };
+
+  onPointerLeave = () => {
+    this.pointer = null;
   };
 
   /** Throw away the in-flight gesture (Escape, or a second finger landing). */
@@ -695,14 +756,12 @@ export class Controller {
     this.create(makeElement("text", style, { x: p.x, y: p.y - h / 2, w: 12, h, autoWidth: true, fill: "none" }), true);
   }
 
-  private addRecognized(draft: Element, points: Point[], type: ReturnType<typeof makeElement>["type"]) {
+  private idealShape(points: Point[]): Element | null {
+    const found = recognize(points);
+    if (!found) return null;
     const { style } = this.ui.get();
-    const b = boundsOfPoints(points);
-    const el =
-      type === "line"
-        ? refit(makeElement("line", style, { id: draft.id, fill: "none" }), [points[0], points[points.length - 1]])
-        : makeElement(type, style, { id: draft.id, x: b.x, y: b.y, w: b.w, h: b.h });
-    this.store.change((all) => [...all, { ...el, z: nextZ(all) }]);
+    if ("box" in found) return makeElement(found.type, style, { ...found.box, rot: found.rot });
+    return refit(makeElement(found.type, style, { fill: "none" }), [found.from, found.to]);
   }
 
   /** Mind-map / flowchart helper: sibling node in a direction, already wired up. */
@@ -772,9 +831,14 @@ export class Controller {
     ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * x, dpr * y);
     drawBackground(ctx, view, zoom, ui.presenting === null ? ui.grid : "none", theme);
 
-    const { elements } = this.store.getSnapshot();
+    const { elements, pageId } = this.store.getSnapshot();
+    const peers = [...this.presence.peers.values()].filter((peer) => peer.presence?.page === pageId);
+    const live = new Map(peers.flatMap((peer) => peer.presence!.live ?? []).map((el) => [el.id, el]));
     const erasing = this.gesture?.kind === "erase" ? this.gesture.ids : null;
-    for (const el of elements) {
+    for (const saved of elements) {
+      let el = live.get(saved.id) ?? saved;
+      live.delete(saved.id);
+      if (el.type === "image" && !el.src) el = { ...el, src: saved.src }; // pictures aren't sent along with every move
       const b = aabb(el);
       const margin = el.strokeWidth * 6 + 40;
       if (!intersects(view, { x: b.x - margin, y: b.y - margin, w: b.w + margin * 2, h: b.h + margin * 2 })) continue;
@@ -782,6 +846,7 @@ export class Controller {
       drawElement(ctx, el, theme, images, ui.editing?.id === el.id);
     }
     ctx.globalAlpha = 1;
+    for (const el of live.values()) drawElement(ctx, el, theme, images);
     if (this.draft) drawElement(ctx, this.draft, theme, images);
 
     ctx.strokeStyle = theme.accent;
@@ -817,8 +882,68 @@ export class Controller {
       ctx.lineWidth = px;
       ctx.strokeRect(m.x, m.y, m.w, m.h);
     }
-    this.drawLaser(ctx, px);
+    this.laser = this.drawLaser(ctx, px, this.laser, "#ff2d55");
+    for (const [id, trail] of this.peerLasers) {
+      const rest = this.drawLaser(ctx, px, trail, this.presence.peers.get(id)?.color ?? "#ff2d55");
+      if (rest.length) this.peerLasers.set(id, rest);
+      else this.peerLasers.delete(id);
+    }
+    this.drawPeers(ctx, px, peers, elements);
   };
+
+  private drawPeers(ctx: CanvasRenderingContext2D, px: number, peers: Peer[], elements: Element[]) {
+    for (const id of this.cursors.keys()) if (!peers.some((p) => p.id === id)) this.cursors.delete(id);
+    ctx.save();
+    ctx.lineWidth = 1.5 * px;
+    for (const { id, name, color, presence } of peers) {
+      const { sel, cursor, live } = presence!;
+      ctx.strokeStyle = ctx.fillStyle = color;
+      if (sel.length) {
+        const picked = new Set(sel);
+        for (const saved of elements) {
+          if (!picked.has(saved.id)) continue;
+          const b = aabb(live?.find((x) => x.id === saved.id) ?? saved);
+          ctx.strokeRect(b.x - 4 * px, b.y - 4 * px, b.w + 8 * px, b.h + 8 * px);
+        }
+      }
+      if (!cursor) {
+        this.cursors.delete(id);
+        continue;
+      }
+      const at = this.cursors.get(id) ?? cursor;
+      const left = dist(at, cursor);
+      // updates come 20 times a second: ease between them
+      const next = left < px || left > 2000 * px ? cursor : { x: at.x + (cursor.x - at.x) * 0.35, y: at.y + (cursor.y - at.y) * 0.35 };
+      this.cursors.set(id, next);
+      if (next !== cursor) this.invalidate();
+
+      ctx.save();
+      ctx.translate(next.x, next.y);
+      ctx.scale(px, px);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(5, 17);
+      ctx.lineTo(8.5, 9.5);
+      ctx.lineTo(16, 6.5);
+      ctx.closePath();
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fill();
+      ctx.font = "600 12px Inter, system-ui, sans-serif";
+      const label = name.length > 24 ? `${name.slice(0, 23)}…` : name;
+      const width = ctx.measureText(label).width + 14;
+      ctx.beginPath();
+      ctx.roundRect(12, 17, width, 21, 7);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, 19, 28);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
 
   private drawSelection(ctx: CanvasRenderingContext2D, px: number, bg: string, accent: string) {
     const list = this.selected();
@@ -855,19 +980,19 @@ export class Controller {
     ctx.restore();
   }
 
-  private drawLaser(ctx: CanvasRenderingContext2D, px: number) {
+  /** Draws a fading trail and returns the part that is still visible. */
+  private drawLaser(ctx: CanvasRenderingContext2D, px: number, trail: Trail, color: string): Trail {
     const now = performance.now();
-    this.laser = this.laser.filter((l) => now - l.t < 900);
-    if (!this.laser.length) return;
+    const fresh = trail.filter((l) => now - l.t < 900);
+    if (!fresh.length) return fresh;
     ctx.save();
     ctx.lineCap = "round";
-    ctx.strokeStyle = "#ff2d55";
-    ctx.shadowColor = "#ff2d55";
+    ctx.strokeStyle = ctx.shadowColor = color;
     ctx.shadowBlur = 12;
-    for (let i = 1; i < this.laser.length; i++) {
-      const a = this.laser[i - 1];
-      const b = this.laser[i];
-      if (b.t - a.t > 120) continue;
+    for (let i = 1; i < fresh.length; i++) {
+      const a = fresh[i - 1];
+      const b = fresh[i];
+      if (b.t - a.t > 160) continue;
       const life = 1 - (now - b.t) / 900;
       ctx.globalAlpha = life;
       ctx.lineWidth = (2 + 5 * life) * px;
@@ -878,7 +1003,13 @@ export class Controller {
     }
     ctx.restore();
     this.invalidate();
+    return fresh;
   }
+}
+
+function differences(before: Element, after: Element): Partial<Element> {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof Element>;
+  return Object.fromEntries([...keys].filter((k) => before[k] !== after[k]).map((k) => [k, after[k]]));
 }
 
 function constrainAngle(from: Point, to: Point): Point {

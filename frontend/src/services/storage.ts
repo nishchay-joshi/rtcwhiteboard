@@ -1,27 +1,31 @@
 import type { Doc } from "../core/types";
 
-const DB = "whiteboard";
-const TABLE = "docs";
-const KEY = "current";
-
-function open(): Promise<IDBDatabase> {
+/**
+ * Before there were accounts, one board lived in the browser's IndexedDB.
+ * This only exists to move it to the server.
+ */
+function store<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(TABLE);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    const open = indexedDB.open("whiteboard", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("docs");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction("docs", mode);
+      const request = fn(tx.objectStore("docs"));
+      tx.oncomplete = () => { open.result.close(); resolve(request.result); };
+      tx.onerror = tx.onabort = () => { open.result.close(); reject(tx.error); };
+    };
   });
 }
 
-async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const db = await open();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(TABLE, mode);
-    const req = fn(tx.objectStore(TABLE));
-    tx.oncomplete = () => { db.close(); resolve(req.result); };
-    tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
-  });
+/** The old board, if there is something on it. */
+export async function localBoard(): Promise<Doc | null> {
+  const doc = await store<Doc | undefined>("readonly", (s) => s.get("current")).catch(() => undefined);
+  return doc && Object.values(doc.elements).some((list) => list.length) ? doc : null;
 }
 
-export const loadDoc = () => run<Doc | undefined>("readonly", (s) => s.get(KEY));
-export const saveDoc = (doc: Doc) => run("readwrite", (s) => s.put(doc, KEY));
+/** Once uploaded: kept under another name, so nothing is ever thrown away. */
+export async function retireLocalBoard(doc: Doc) {
+  await store("readwrite", (s) => s.put(doc, `uploaded-${Date.now()}`));
+  await store("readwrite", (s) => s.delete("current"));
+}

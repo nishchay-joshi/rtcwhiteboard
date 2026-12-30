@@ -7,9 +7,13 @@ import { nextZ } from "../core/store";
 import { download, isElement, parseDoc, renderPng, renderSvg, serializeDoc } from "../services/exporters";
 import { THEMES } from "../canvas/render";
 import { fitText } from "../canvas/text";
+import { api, ApiError } from "../services/api";
+import { navigate } from "./route";
 
 const MARK = "whiteboard/elements:";
 let internal = "";
+/** Everyone on the board downloads these. */
+const MAX_IMAGE = 4_000_000;
 
 const fileName = (app: App, ext: string) =>
   `${app.store.getSnapshot().doc.name.replace(/[^\p{L}\p{N}-]+/gu, "-") || "whiteboard"}.${ext}`;
@@ -25,13 +29,17 @@ function exportable(app: App): Element[] {
 export const saveFile = (app: App) =>
   download(fileName(app, "board.json"), serializeDoc(app.store.getSnapshot().doc), "application/json");
 
+/** A file becomes a new board of its own, so it can never wipe out one that others are using. */
+export async function importBoard(file: File) {
+  const doc = parseDoc(await file.text());
+  navigate(`/b/${(await api.createBoard(doc.name, doc)).id}`);
+}
+
 export async function openFile(app: App, file: File) {
   try {
-    app.store.load(parseDoc(await file.text()));
-    app.controller.fitAll();
-    app.ui.toast("Board opened");
-  } catch {
-    app.ui.toast("That is not a valid board file");
+    await importBoard(file);
+  } catch (e) {
+    app.ui.toast(e instanceof ApiError ? e.message : "That is not a valid board file");
   }
 }
 
@@ -133,12 +141,13 @@ export async function insertImages(app: App, files: File[], at?: Point) {
       h ||= 200;
       // keep autosave and exports light
       const shrink = Math.min(1, 2000 / Math.max(w, h));
-      if (shrink < 1) {
+      if (shrink < 1 || src.length > MAX_IMAGE) {
         const canvas = document.createElement("canvas");
         canvas.width = Math.round(w * shrink);
         canvas.height = Math.round(h * shrink);
         canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
         src = canvas.toDataURL(file.type === "image/jpeg" ? "image/jpeg" : "image/png", 0.9);
+        if (src.length > MAX_IMAGE) src = canvas.toDataURL("image/jpeg", 0.85);
       }
       const fit = Math.min(1, 480 / w, 360 / h);
       const el = makeElement("image", app.ui.get().style, {
@@ -158,6 +167,13 @@ export function pickFile(accept: string, onPick: (files: File[]) => void) {
   input.type = "file";
   input.accept = accept;
   input.multiple = accept.startsWith("image");
-  input.onchange = () => onPick([...(input.files ?? [])]);
+  // in the page, because a loose element can be garbage collected before the user has picked
+  input.hidden = true;
+  document.body.append(input);
+  input.onchange = () => {
+    input.remove();
+    onPick([...(input.files ?? [])]);
+  };
+  input.oncancel = () => input.remove();
   input.click();
 }

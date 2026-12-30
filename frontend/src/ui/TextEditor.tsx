@@ -5,9 +5,14 @@ import { fitText, fontOf, layoutText, LINE_HEIGHT, STICKY_PAD } from "../canvas/
 import { textColor, THEMES } from "../canvas/render";
 
 export default function TextEditor() {
+  const { ui } = useApp();
   const editing = useUI("editing");
   const { elements } = useBoard();
   const element = editing && elements.find((e) => e.id === editing.id);
+  useEffect(() => {
+    // someone else deleted it while we were typing
+    if (editing && !element) ui.set({ editing: null });
+  }, [editing, element, ui]);
   return element ? <Editor key={element.id} element={element} isNew={editing!.isNew} /> : null;
 }
 
@@ -16,7 +21,6 @@ function Editor({ element, isNew }: { element: Element; isNew: boolean }) {
   const camera = useUI("camera");
   const dark = useUI("dark");
   const ref = useRef<HTMLTextAreaElement>(null);
-  const original = useRef(element.text);
 
   useEffect(() => {
     // wait a tick: the click that opened the editor is still being processed
@@ -28,9 +32,10 @@ function Editor({ element, isNew }: { element: Element; isNew: boolean }) {
   }, [isNew]);
 
   const write = (text: string) => {
-    const next = fitText({ ...element, text });
     store.preview((all) =>
-      all.some((e) => e.id === next.id) ? all.map((e) => (e.id === next.id ? { ...e, ...next } : e)) : [...all, next],
+      all.some((e) => e.id === element.id)
+        ? all.map((e) => (e.id === element.id ? fitText({ ...e, text }) : e))
+        : [...all, fitText({ ...element, text })],
     );
   };
 
@@ -72,13 +77,14 @@ function Editor({ element, isNew }: { element: Element; isNew: boolean }) {
         aria-label="Edit text"
         value={element.text}
         spellCheck={false}
+        maxLength={20_000}
         wrap={grows ? "off" : "soft"}
         onChange={(e) => write(e.target.value)}
         onBlur={finish}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Escape") {
-            if (!isNew && element.type !== "text") write(original.current);
+            if (!isNew && element.type !== "text") store.cancel();
             e.currentTarget.blur();
           } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.currentTarget.blur();
         }}

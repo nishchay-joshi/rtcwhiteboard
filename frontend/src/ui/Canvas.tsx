@@ -21,6 +21,7 @@ export default function Canvas() {
     canvas.addEventListener("pointermove", move);
     canvas.addEventListener("pointerup", up);
     canvas.addEventListener("pointercancel", up);
+    canvas.addEventListener("pointerleave", controller.onPointerLeave);
     canvas.addEventListener("dblclick", dbl);
     canvas.addEventListener("contextmenu", menu);
     return () => {
@@ -29,6 +30,7 @@ export default function Canvas() {
       canvas.removeEventListener("pointermove", move);
       canvas.removeEventListener("pointerup", up);
       canvas.removeEventListener("pointercancel", up);
+      canvas.removeEventListener("pointerleave", controller.onPointerLeave);
       canvas.removeEventListener("dblclick", dbl);
       canvas.removeEventListener("contextmenu", menu);
     };

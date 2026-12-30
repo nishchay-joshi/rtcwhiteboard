@@ -14,6 +14,7 @@ export type UI = {
   dark: boolean;
   minimap: boolean;
   layers: boolean;
+  activity: boolean;
   palette: boolean;
   help: boolean;
   editing: { id: string; isNew: boolean } | null;
@@ -39,6 +40,7 @@ function initial(): UI {
     dark: window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false,
     minimap: window.innerWidth > 900,
     layers: false,
+    activity: false,
     palette: false,
     help: false,
     editing: null,

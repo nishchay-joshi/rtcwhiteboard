@@ -7,6 +7,7 @@ export default function BottomBar() {
   const { doc, pageId, canUndo, canRedo } = useBoard();
   const zoom = useUI("camera").zoom;
   const layers = useUI("layers");
+  const activity = useUI("activity");
   const minimap = useUI("minimap");
 
   return (
@@ -28,7 +29,7 @@ export default function BottomBar() {
               title="Double-click to rename"
               onClick={() => app.store.setPage(page.id)}
               onDoubleClick={() => {
-                const name = window.prompt("Page name", page.name)?.trim();
+                const name = window.prompt("Page name", page.name)?.trim().slice(0, 200);
                 if (name) app.store.renamePage(page.id, name);
               }}
             >
@@ -43,6 +44,7 @@ export default function BottomBar() {
       </div>
 
       <div className="island bottom-right">
+        <button className={`btn ${activity ? "active" : ""}`} title="Activity (Alt+A)" aria-label="Activity" onClick={() => runCommand(app, "activity")}><Icon name="history" /></button>
         <button className={`btn ${layers ? "active" : ""}`} title="Layers (Alt+L)" aria-label="Layers" onClick={() => runCommand(app, "layers")}><Icon name="layers" /></button>
         <button className={`btn ${minimap ? "active" : ""}`} title="Minimap (Alt+M)" aria-label="Minimap" onClick={() => runCommand(app, "minimap")}><Icon name="map" /></button>
         <button className="btn" title="Shortcuts (?)" aria-label="Keyboard shortcuts" onClick={() => runCommand(app, "help")}><Icon name="help" /></button>

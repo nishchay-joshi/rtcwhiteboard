@@ -4,6 +4,7 @@ import { align, distribute, duplicate, flip, reorder, tidy, type AlignMode, type
 import { boundsOfElements, aabb } from "../core/geometry";
 import { uid } from "../core/elements";
 import * as io from "./io";
+import { navigate } from "./route";
 import { TEMPLATES } from "./templates";
 
 export type Command = {
@@ -142,7 +143,9 @@ export const COMMANDS: Command[] = [
   } },
   { id: "guides", label: "Toggle smart guides", group: "View", run: (a) => a.ui.set({ guides: !a.ui.get().guides }) },
   { id: "dark", label: "Toggle dark mode", group: "View", keys: ["alt+shift+d"], run: (a) => a.ui.set({ dark: !a.ui.get().dark }) },
-  { id: "layers", label: "Toggle layers", group: "View", keys: ["alt+l"], run: (a) => a.ui.set({ layers: !a.ui.get().layers }) },
+  { id: "layers", label: "Toggle layers", group: "View", keys: ["alt+l"], run: (a) => a.ui.set({ layers: !a.ui.get().layers, activity: false }) },
+  { id: "activity", label: "Toggle activity log", group: "View", keys: ["alt+a"], run: (a) => a.ui.set({ activity: !a.ui.get().activity, layers: false }) },
+  { id: "boards", label: "All boards", group: "File", run: () => navigate("/") },
   { id: "minimap", label: "Toggle minimap", group: "View", keys: ["alt+m"], run: (a) => a.ui.set({ minimap: !a.ui.get().minimap }) },
   { id: "keep-tool", label: "Keep tool active after drawing", group: "View", keys: ["q"], run: (a) => {
     a.ui.set({ keepTool: !a.ui.get().keepTool });
@@ -152,8 +155,8 @@ export const COMMANDS: Command[] = [
   { id: "palette", label: "Command palette", group: "View", keys: ["mod+k", "/"], run: (a) => a.ui.set({ palette: true }) },
   { id: "help", label: "Keyboard shortcuts", group: "View", keys: ["?"], run: (a) => a.ui.set({ help: true }) },
 
-  { id: "open", label: "Open board file…", group: "File", keys: ["mod+o"], run: (a) => io.pickFile(".json,application/json", ([f]) => f && void io.openFile(a, f)) },
-  { id: "save", label: "Save board file", group: "File", keys: ["mod+s"], run: io.saveFile },
+  { id: "open", label: "Open file as new board…", group: "File", keys: ["mod+o"], run: (a) => io.pickFile(".json,application/json", ([f]) => f && void io.openFile(a, f)) },
+  { id: "save", label: "Download board file", group: "File", keys: ["mod+s"], run: io.saveFile },
   { id: "image", label: "Insert image…", group: "File", keys: ["i"], run: (a) => io.pickFile("image/*", (f) => void io.insertImages(a, f)) },
   { id: "png", label: "Export PNG", group: "File", keys: ["mod+shift+e"], run: (a) => void io.exportPng(a) },
   { id: "svg", label: "Export SVG", group: "File", run: io.exportSvg },
@@ -182,7 +185,10 @@ export const keyLabel = (key?: string) =>
     .join("+") ?? "";
 
 export function chordOf(e: KeyboardEvent): string {
-  const key = e.code.startsWith("Digit") ? e.code.slice(5) : e.key.toLowerCase();
+  // Alt turns letters into symbols on a Mac, so go by the physical key there
+  const key = e.code.startsWith("Digit")
+    ? e.code.slice(5)
+    : e.altKey && e.code.startsWith("Key") ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
   // for punctuation the shifted character already says everything
   const shift = e.shiftKey && (/^[a-z0-9']$/.test(key) || key.length > 1);
   return `${e.ctrlKey || e.metaKey ? "mod+" : ""}${e.altKey ? "alt+" : ""}${shift ? "shift+" : ""}${key}`;

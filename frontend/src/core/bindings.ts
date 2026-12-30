@@ -21,7 +21,7 @@ export function applyBindings(elements: Element[]): Element[] {
   const byId = new Map(elements.map((e) => [e.id, e]));
   let changed = false;
   const next = elements.map((e) => {
-    if (!isLinear(e) || !(e.startBind || e.endBind) || !e.points) return e;
+    if (!isLinear(e) || !(e.startBind || e.endBind) || !e.points || e.points.length < 2) return e;
     const startTarget = e.startBind ? byId.get(e.startBind) : undefined;
     const endTarget = e.endBind ? byId.get(e.endBind) : undefined;
     const world = e.points.map((p) => toWorld(e, p));

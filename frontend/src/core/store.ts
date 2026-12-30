@@ -1,8 +1,9 @@
 import type { Doc, Element, Page } from "./types";
 import { applyBindings } from "./bindings";
 import { uid } from "./elements";
+import { resolve, toWire } from "./wire";
 
-/** The unit of change. Send these over a websocket and you have collaboration. */
+/** The unit of change, with both sides of it so that it can be undone. wire.ts turns these into messages. */
 export type Op =
   | { kind: "element"; page: string; id: string; before?: Element; after?: Element }
   | { kind: "page"; id: string; before?: Page; after?: Page }
@@ -20,7 +21,7 @@ export type BoardSnapshot = {
 type Entry = { ops: Op[]; tag?: string; time: number };
 
 export function emptyDoc(): Doc {
-  // fixed id so two fresh tabs agree on what "page one" is
+  // the id every new board starts with on the server too
   const id = "page-1";
   return { name: "Untitled board", pages: [{ id, name: "Page 1", order: 0 }], elements: { [id]: [] } };
 }
@@ -44,19 +45,23 @@ function diff(page: string, before: Element[], after: Element[]): Op[] {
 
 const invert = (op: Op) => ({ ...op, before: op.after, after: op.before }) as Op;
 
-function reduce(doc: Doc, ops: Op[]): Doc {
+export function reduce(doc: Doc, ops: Op[]): Doc {
   let { name, pages } = doc;
   const elements = { ...doc.elements };
   const touched = new Map<string, Map<string, Element>>();
   for (const op of ops) {
     if (op.kind === "name") name = op.after;
     else if (op.kind === "page") {
-      pages = pages.filter((p) => p.id !== op.id);
+      const others = pages.filter((p) => p.id !== op.id);
       if (op.after) {
-        pages = [...pages, op.after].sort((a, b) => a.order - b.order);
+        pages = [...others, op.after].sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
         elements[op.id] ??= [];
+      } else if (others.length) {
+        pages = others;
+        delete elements[op.id];
+        touched.delete(op.id);
       }
-    } else {
+    } else if (elements[op.page]) {
       let map = touched.get(op.page);
       if (!map) touched.set(op.page, (map = new Map((elements[op.page] ?? []).map((e) => [e.id, e]))));
       if (op.after) map.set(op.id, op.after);
@@ -73,7 +78,7 @@ export class BoardStore {
   private selection: string[] = [];
   private past: Entry[] = [];
   private future: Entry[] = [];
-  private pending: { page: string; before: Element[] } | null = null;
+  private pending: { page: string; before: Element[]; fn: (original: Element[]) => Element[] } | null = null;
   private listeners = new Set<() => void>();
   private opListeners = new Set<(ops: Op[]) => void>();
   private snapshot: BoardSnapshot;
@@ -150,7 +155,8 @@ export class BoardStore {
 
   /** Live preview during a drag; `commit` turns the whole gesture into one undo step. */
   preview(fn: (original: Element[]) => Element[]) {
-    this.pending ??= { page: this.pageId, before: this.snapshot.elements };
+    this.pending ??= { page: this.pageId, before: this.snapshot.elements, fn };
+    this.pending.fn = fn;
     const next = applyBindings(fn(this.pending.before));
     this.doc = { ...this.doc, elements: { ...this.doc.elements, [this.pending.page]: next } };
     this.emit();
@@ -168,6 +174,13 @@ export class BoardStore {
     this.broadcast(ops);
   }
 
+  /** Elements as they look in the current gesture, to show to others. */
+  previewed(): Element[] {
+    if (!this.pending) return [];
+    const before = new Set(this.pending.before);
+    return (this.doc.elements[this.pending.page] ?? []).filter((e) => !before.has(e));
+  }
+
   cancel() {
     if (!this.pending) return;
     const { page, before } = this.pending;
@@ -180,7 +193,15 @@ export class BoardStore {
     this.commit();
     const entry = from.pop();
     if (!entry) return;
-    const ops = undo ? [...entry.ops].reverse().map(invert) : entry.ops;
+    // re-read against the board as it is now, so that only your own changes are
+    // taken back and whatever others did to the same things since then stays
+    const wires = toWire(undo ? [...entry.ops].reverse().map(invert) : entry.ops);
+    const going = new Set(wires.map((w) => (w.k === "del" ? w.id : "")));
+    const kept = wires.filter(
+      // a page you added isn't yours to take away once others have drawn on it
+      (w) => w.k !== "delpage" || (this.doc.elements[w.id] ?? []).every((e) => going.has(e.id)),
+    );
+    const ops = resolve(this.doc, kept);
     this.doc = reduce(this.doc, ops);
     to.push(entry);
     const touched = ops.find((o) => o.kind === "element");
@@ -193,15 +214,16 @@ export class BoardStore {
   undo = () => this.travel(this.past, this.future, true);
   redo = () => this.travel(this.future, this.past, false);
 
-  /** Changes that came from somewhere else: applied, never put on the local undo stack. */
-  applyRemote(ops: Op[]) {
+  /** Swap in a newer document from the server. Undo history and a gesture in progress carry on. */
+  replace(doc: Doc) {
+    this.doc = doc;
     if (this.pending) {
-      // keep the in-flight gesture's baseline current so it doesn't claim remote edits
-      const { page, before } = this.pending;
-      const base = reduce({ ...this.doc, elements: { ...this.doc.elements, [page]: before } }, ops);
-      this.pending.before = base.elements[page] ?? before;
+      const { page, fn } = this.pending;
+      if (doc.elements[page]) {
+        this.pending.before = doc.elements[page];
+        this.doc = { ...doc, elements: { ...doc.elements, [page]: applyBindings(fn(doc.elements[page])) } };
+      } else this.pending = null;
     }
-    this.doc = reduce(this.doc, ops);
     this.ensurePage();
     this.emit();
   }
@@ -254,24 +276,4 @@ export class BoardStore {
     // page op goes last so that undo (which replays in reverse) recreates the page first
     this.docChange([...elements, { kind: "page", id, before }]);
   };
-
-  /** Replace everything (file open / restore). Clears history. */
-  load(doc: Doc, { silent = false } = {}) {
-    this.pending = null;
-    const previous = this.doc;
-    this.doc = doc;
-    this.pageId = doc.pages[0].id;
-    this.selection = [];
-    this.past = [];
-    this.future = [];
-    this.emit();
-    if (silent) return;
-    const ops: Op[] = [{ kind: "name", before: previous.name, after: doc.name }];
-    for (const p of previous.pages) if (!doc.pages.some((n) => n.id === p.id)) ops.push({ kind: "page", id: p.id, before: p });
-    for (const p of doc.pages) {
-      ops.push({ kind: "page", id: p.id, after: p });
-      ops.push(...diff(p.id, previous.elements[p.id] ?? [], doc.elements[p.id] ?? []));
-    }
-    this.broadcast(ops);
-  }
 }
