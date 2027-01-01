@@ -10,7 +10,7 @@ An infinite whiteboard that people draw on together, live. React and Canvas in f
 
 ## Run it
 
-**With Docker**, everything at once: nginx and four workers.
+**With Docker**, everything at once: nginx, four workers and Redis.
 
 ```bash
 docker compose up --build
@@ -46,7 +46,7 @@ frontend/src/
   app/        what the user can do: commands, shortcuts, clipboard, templates, routes
   ui/         React components and styles
 backend/
-  app/        main, auth, boards (HTTP) · realtime (websocket) · rooms (live state) · document · activity · limits · db
+  app/        main, auth, boards (HTTP) · realtime (websocket) · rooms (live state) · document · activity · limits · shared · db
   benchmarks/ load tests
   cluster.py  several workers on one machine
 deploy/       nginx load balancer, smoke test
@@ -72,6 +72,11 @@ nginx sends everything about one board to one worker (`hash … consistent` in `
 keep the board in memory and no message broker is needed. If a worker dies, its boards move to another one. A version
 number on each board stops two workers from ever overwriting each other.
 
+Redis connects the workers. It keeps the rate limits they share, and carries news that can't wait: someone logged out
+or was removed, a board was deleted or moved to another worker. Edits don't pass through it, because everyone on a board
+is on the same worker already. Redis is optional: without it, or while it is down, each worker keeps its own limits and
+hears such news from the database within 15 seconds.
+
 All workers share one SQLite file, so they have to run on one machine. Going beyond that means swapping `db.py` for
 Postgres; the routing stays the same.
 
@@ -80,6 +85,7 @@ Postgres; the routing stays the same.
 | Variable          | Default                      |                                                       |
 | ----------------- | ---------------------------- | ----------------------------------------------------- |
 | `WHITEBOARD_DB`   | `backend/data/whiteboard.db` | where everything is stored                            |
+| `REDIS_URL`       |                              | e.g. `redis://localhost:6379`. Optional               |
 | `COOKIE_SECURE`   | `0`                          | set to `1` behind HTTPS                               |
 | `ALLOWED_ORIGINS` |                              | only if the frontend is served from another host      |
 | `RATE_LIMITS`     | `1`                          | `0` to measure raw speed                              |
@@ -93,6 +99,9 @@ cd frontend && npm test && npm run lint
 cd backend && pip install -r requirements-dev.txt && python -m pytest
 cd e2e && pip install -r requirements.txt && playwright install chromium && python -m pytest   # after npm run build
 ```
+
+The backend tests for Redis need `redis-server` and are skipped without it. GitHub runs all of this on every push, builds
+the containers and checks that they work together (`deploy/smoke.sh`).
 
 ## Benchmarks
 
