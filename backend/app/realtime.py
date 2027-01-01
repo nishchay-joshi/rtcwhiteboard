@@ -127,7 +127,7 @@ async def board_socket(socket: WebSocket, board_id: str) -> None:
     # accept first: a browser can't read the reason of a refused handshake
     await socket.accept()
     address = socket.client.host if socket.client else ""
-    if not CONNECTIONS.allow(address):
+    if not await CONNECTIONS.allow(address):
         return await socket.close(TOO_MANY)
     user = current_user(socket)
     if not user:

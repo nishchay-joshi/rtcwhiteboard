@@ -191,7 +191,7 @@ async def guest(request: Request, response: Response) -> dict:
     """Come in without an account, under a random name."""
     if user := current_user(request):
         return user
-    limits.ACCOUNTS.check(limits.address(request))
+    await limits.ACCOUNTS.check(limits.address(request))
     user = {"id": secrets.token_urlsafe(12), "name": names.guest_name(), "email": None}
 
     def create(c: sqlite3.Connection) -> str:
@@ -211,7 +211,7 @@ async def signup(body: Signup, request: Request, response: Response) -> dict:
         raise HTTPException(422, "That email doesn't look right")
     if len(body.password) < 8:
         raise HTTPException(422, "Use at least 8 characters for the password")
-    limits.ACCOUNTS.check(limits.address(request))
+    await limits.ACCOUNTS.check(limits.address(request))
     hashed = await _slowly(_hash, body.password)
     current = current_user(request)
     user_id = current["id"] if current and current["guest"] else secrets.token_urlsafe(12)
@@ -239,13 +239,13 @@ async def signup(body: Signup, request: Request, response: Response) -> dict:
 async def login(body: Login, request: Request, response: Response) -> dict:
     email = body.email.strip()
     key = (limits.address(request), email.lower())
-    limits.LOGIN_FLOOD.check(limits.address(request))
-    limits.LOGINS.check(key)
+    await limits.LOGIN_FLOOD.check(limits.address(request))
+    await limits.LOGINS.check(key)
     user = db.one("SELECT * FROM users WHERE email = ?", email)
     ok = await _slowly(_verify, body.password, user["password"] if user else _DUMMY)
     if not user or not ok:
         raise HTTPException(401, "Wrong email or password")
-    limits.LOGINS.buckets.pop(key, None)
+    await limits.LOGINS.reset(key)
     current = current_user(request)
 
     def start(c: sqlite3.Connection) -> str:

@@ -39,7 +39,7 @@ class Guard:
             request = Request(scope)
             writes = scope["method"] not in ("GET", "HEAD", "OPTIONS")
             try:
-                limits.REQUESTS.check(limits.address(request))
+                await limits.REQUESTS.check(limits.address(request))
                 if writes and not auth.same_origin(request):
                     raise HTTPException(403, "Cross-site request blocked")
                 if writes and scope["path"] != "/api/boards":  # board files can be big, and have their own limit

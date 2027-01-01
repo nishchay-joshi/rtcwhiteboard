@@ -68,7 +68,7 @@ def _read_board(body: bytearray) -> tuple[str, Changes]:
 @router.post("/boards")
 async def create_board(request: Request, user: User) -> Response:
     """Body: {"name": text, "doc": optional document to start from}."""
-    limits.CREATIONS.check(user["id"])
+    await limits.CREATIONS.check(user["id"])
     body = bytearray()
     async for chunk in request.stream():
         body += chunk

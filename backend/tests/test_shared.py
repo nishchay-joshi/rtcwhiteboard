@@ -104,6 +104,16 @@ def closed_with(ws, within: float) -> int:
     return e.value.rcvd.code
 
 
+def try_login(url: str) -> int:
+    return httpx.post(f"{url}/api/auth/login", json={"email": "a@x.io", "password": "no"}, timeout=10).status_code
+
+
+def test_login_attempts_are_counted_together(workers):
+    a, b = workers
+    assert [try_login(url) for url in [a, b] * 5] == [401] * 10
+    assert [try_login(a), try_login(b)] == [429, 429]
+
+
 def test_logout_reaches_the_other_worker(workers):
     a, b = workers
     ann = guest(a)
@@ -137,3 +147,30 @@ def test_a_board_that_moves_takes_its_viewers_along(workers):
     moved = live(b, board, ann)
     assert closed_with(left_behind, 2) == 1012  # its browser reconnects, and gets sent to the new worker
     moved.close()
+
+
+def test_everything_works_while_redis_is_down(workers, redis):
+    a, b = workers
+    redis.stop()
+    ann = guest(a)
+    board = new_board(a, ann)
+    ws = live(b, board, ann)
+    ws.send('{"t":"ops","n":1,"ops":[{"k":"name","name":"still here"}]}')
+    while orjson.loads(ws.recv(timeout=2))["t"] != "ack":
+        pass
+    ws.close()
+    assert [try_login(a) for _ in range(11)] == [401] * 10 + [429]  # limits still hold, per worker
+    start = time.time()
+    for _ in range(20):
+        httpx.get(f"{a}/api/boards", headers=ann)
+    assert time.time() - start < 2  # and nobody waits for it
+
+    redis.start()
+    time.sleep(6)  # left alone for 5 seconds after failing
+    codes = [try_login(b) for _ in range(5)] + [try_login(a)]
+    assert codes[:5] == [401] * 5
+    bob = guest(a)
+    board = new_board(a, bob)
+    ws = live(b, board, bob)
+    httpx.post(f"{a}/api/auth/logout", headers=bob)
+    assert closed_with(ws, 2) == 4401  # back to instant
