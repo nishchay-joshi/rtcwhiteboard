@@ -7,7 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from . import auth, boards, config, db, limits, realtime
+from . import auth, boards, config, db, limits, realtime, shared
 from .rooms import Hub
 
 
@@ -17,7 +17,10 @@ async def lifespan(app: FastAPI):
     await auth.prune_guests()
     app.state.hub = Hub()
     app.state.hub.start()
+    shared.current = shared.Shared(config.REDIS_URL)
+    shared.current.start(app.state.hub.hear)
     yield
+    await shared.current.stop()
     await app.state.hub.stop()
     db.close()
 
