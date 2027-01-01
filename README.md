@@ -10,7 +10,16 @@ An infinite whiteboard that people draw on together, live. React and Canvas in f
 
 ## Run it
 
-Needs Node 22 and Python 3.12 or newer. Two terminals:
+**With Docker**, everything at once: nginx and four workers.
+
+```bash
+docker compose up --build
+```
+
+Open http://localhost:8080. `PORT=9000 docker compose up` picks another port. Boards live in the `data` volume:
+`docker compose down` keeps it, `docker compose down -v` deletes it.
+
+**For development**, with live reload. Needs Node 22 and Python 3.12 or newer, and two terminals:
 
 ```bash
 cd backend
@@ -25,8 +34,7 @@ npm run dev
 ```
 
 Open http://localhost:5173. To let others on your network join, use `npm run dev -- --host` and share that address.
-
-After `npm run build`, the backend serves the app by itself on http://localhost:8000.
+If port 8000 is taken, add `--port 8010` to the first and set `BACKEND_URL` to `http://127.0.0.1:8010` for the second.
 
 ## Structure
 
@@ -41,7 +49,8 @@ backend/
   app/        main, auth, boards (HTTP) · realtime (websocket) · rooms (live state) · document · activity · limits · db
   benchmarks/ load tests
   cluster.py  several workers on one machine
-deploy/       nginx load balancer, Docker
+deploy/       nginx load balancer, smoke test
+compose.yaml  the whole app in Docker
 e2e/          tests in a real browser
 ```
 
@@ -62,12 +71,6 @@ Cursors are never stored. The server bundles them: one message per person per ti
 nginx sends everything about one board to one worker (`hash … consistent` in `deploy/nginx.conf`), so that worker can
 keep the board in memory and no message broker is needed. If a worker dies, its boards move to another one. A version
 number on each board stops two workers from ever overwriting each other.
-
-```bash
-docker compose -f deploy/docker-compose.yml up --build     # nginx + 4 workers on http://localhost:8080
-```
-
-Without Docker: `python cluster.py --workers 4` and an nginx with `deploy/nginx.conf`.
 
 All workers share one SQLite file, so they have to run on one machine. Going beyond that means swapping `db.py` for
 Postgres; the routing stays the same.
