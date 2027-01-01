@@ -1,7 +1,6 @@
 import pytest
-from conftest import add, code_of, get, send
-
 from app import config, limits, names
+from conftest import add, code_of, get, send
 
 
 def test_bucket_refills(monkeypatch):

@@ -6,7 +6,6 @@ python -m benchmarks.micro
 import time
 
 import orjson
-
 from app.activity import describe
 from app.document import Document, clean_ops
 from app.limits import Bucket

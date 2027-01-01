@@ -1,9 +1,8 @@
 import pytest
-from fastapi.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
-
 from app import auth, config, limits
 from app.main import app
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 
 @pytest.fixture(autouse=True)

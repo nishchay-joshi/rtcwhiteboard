@@ -1,0 +1,7 @@
+line-length = 120
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B", "ASYNC", "SIM"]
+# long strings, and the tests' habit of doing several quick steps on one line
+ignore = ["E501", "B018", "SIM117", "ASYNC110"]

@@ -14,6 +14,7 @@ server -> client   {"t": "sync", "ack": n, "doc": ...}  the full board
 """
 
 import asyncio
+import contextlib
 
 import orjson
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -160,7 +161,5 @@ async def board_socket(socket: WebSocket, board_id: str) -> None:
         hub.addresses[address] -= 1
         if not hub.addresses[address]:
             del hub.addresses[address]
-        try:
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect, OSError):  # they hung up first
             await socket.close(code)
-        except (RuntimeError, WebSocketDisconnect, OSError):
-            pass  # they hung up first

@@ -4,9 +4,8 @@ import random
 
 import orjson
 import pytest
-from conftest import add, element, patch
-
 from app.document import MAX_ELEMENTS, Document, Invalid, clean_ops
+from conftest import add, element, patch
 
 
 def plain(doc: Document) -> dict:

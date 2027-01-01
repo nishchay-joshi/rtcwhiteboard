@@ -99,7 +99,7 @@ def test_three_browsers_at_once_agree(server, person, board):
     people = [board, join(person, board), join(person, board)]
     for page in people:
         page.keyboard.press("Control+k"), page.keyboard.type("minimap"), page.keyboard.press("Enter")
-    for step in range(60):
+    for _ in range(60):
         page = r.choice(people)
         x, y = r.randrange(350, 1000), r.randrange(180, 700)
         action = r.randrange(6)
