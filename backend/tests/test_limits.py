@@ -1,7 +1,8 @@
-import pytest
-from conftest import add, code_of, get, send
+import asyncio
 
+import pytest
 from app import config, limits, names
+from conftest import add, code_of, get, send
 
 
 def test_bucket_refills(monkeypatch):
@@ -48,9 +49,9 @@ def test_fast_editor_is_slowed_not_dropped(pair, monkeypatch):
 
 def test_limiter_memory_is_bounded(monkeypatch):
     monkeypatch.setattr(limits.Limiter, "MAX_KEYS", 100)
-    limiter = limits.Limiter(rate=1, burst=5)
+    limiter = limits.Limiter("test", rate=1, burst=5)
     for i in range(1000):
-        limiter.check(i)
+        asyncio.run(limiter.allow(i))
     assert len(limiter.buckets) <= 100
 
 

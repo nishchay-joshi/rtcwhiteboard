@@ -194,9 +194,9 @@ def main() -> None:
         raise SystemExit(f"failed: {failed}")
 
     checked = "not compared with the disk (use --db)"
+    wrong = 0
     if args.db:
         c = sqlite3.connect(args.db)
-        wrong = 0
         for part in parts:
             for board, expected in part["final"].items():
                 rows = c.execute("SELECT data FROM elements WHERE board_id = ?", (board,))
@@ -204,15 +204,17 @@ def main() -> None:
         checked = f"boards that differ on disk {wrong}"
     reach = [t for p in parts for t in p["reach"]]
     acks = [t for p in parts for t in p["acks"]]
+    lost, differ = sum(p["lost"] for p in parts), sum(p["differ"] for p in parts)
     edits, received = sum(p["edits"] for p in parts), sum(p["received"] for p in parts)
     print(
         f"{args.boards} boards x {args.people} people | edits {edits / args.seconds:,.0f}/s,"
         f" cursors {sum(p['moves'] for p in parts) / args.seconds:,.0f}/s in, messages {received / args.seconds:,.0f}/s out\n"
         f"  edit reaches others  p50 {percentile(reach, 0.5)}  p95 {percentile(reach, 0.95)}  p99 {percentile(reach, 0.99)} ms\n"
         f"  edit saved to disk   p50 {percentile(acks, 0.5)}  p95 {percentile(acks, 0.95)}  p99 {percentile(acks, 0.99)} ms\n"
-        f"  unacknowledged {sum(p['lost'] for p in parts)}, boards out of step {sum(p['differ'] for p in parts)},"
-        f" {checked}"
+        f"  unacknowledged {lost}, boards out of step {differ}, {checked}"
     )
+    if lost or differ or wrong or not reach:
+        raise SystemExit("edits went missing")
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from starlette.requests import HTTPConnection
 
-from . import config, db, limits, names
+from . import config, db, limits, names, shared
 
 COOKIE = "whiteboard_session"
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -57,8 +57,8 @@ _DUMMY = _hash(secrets.token_hex(8))
 
 # ── sessions ───────────────────────────────────────────────────────────────
 
-# Who a session belongs to, remembered briefly. After a logout handled by
-# another worker, this one may honour the session for that long.
+# Who a session belongs to, remembered briefly. Without Redis, a logout handled by
+# another worker takes that long to reach this one.
 CACHE_SECONDS = 10
 _cache: dict[str, tuple[dict, float]] = {}
 
@@ -100,7 +100,13 @@ def current_user(connection: HTTPConnection) -> dict | None:
     return user
 
 
-def forget(user_id: str) -> None:
+def forget(user_id: str | None = None, session: str | None = None) -> None:
+    """Stop trusting what we remember about a user or a session, or about everyone."""
+    if session:
+        _cache.pop(session, None)
+        return
+    if user_id is None:
+        _cache.clear()
     for session in [s for s, (user, _) in _cache.items() if user["id"] == user_id]:
         del _cache[session]
 
@@ -185,7 +191,7 @@ async def guest(request: Request, response: Response) -> dict:
     """Come in without an account, under a random name."""
     if user := current_user(request):
         return user
-    limits.ACCOUNTS.check(limits.address(request))
+    await limits.ACCOUNTS.check(limits.address(request))
     user = {"id": secrets.token_urlsafe(12), "name": names.guest_name(), "email": None}
 
     def create(c: sqlite3.Connection) -> str:
@@ -205,7 +211,7 @@ async def signup(body: Signup, request: Request, response: Response) -> dict:
         raise HTTPException(422, "That email doesn't look right")
     if len(body.password) < 8:
         raise HTTPException(422, "Use at least 8 characters for the password")
-    limits.ACCOUNTS.check(limits.address(request))
+    await limits.ACCOUNTS.check(limits.address(request))
     hashed = await _slowly(_hash, body.password)
     current = current_user(request)
     user_id = current["id"] if current and current["guest"] else secrets.token_urlsafe(12)
@@ -225,6 +231,7 @@ async def signup(body: Signup, request: Request, response: Response) -> dict:
     except sqlite3.IntegrityError:
         raise HTTPException(409, "That email already has an account") from None
     forget(user_id)
+    shared.current.tell("user", user=user_id)
     return public({"id": user_id, "name": name, "email": email})
 
 
@@ -232,13 +239,13 @@ async def signup(body: Signup, request: Request, response: Response) -> dict:
 async def login(body: Login, request: Request, response: Response) -> dict:
     email = body.email.strip()
     key = (limits.address(request), email.lower())
-    limits.LOGIN_FLOOD.check(limits.address(request))
-    limits.LOGINS.check(key)
+    await limits.LOGIN_FLOOD.check(limits.address(request))
+    await limits.LOGINS.check(key)
     user = db.one("SELECT * FROM users WHERE email = ?", email)
     ok = await _slowly(_verify, body.password, user["password"] if user else _DUMMY)
     if not user or not ok:
         raise HTTPException(401, "Wrong email or password")
-    limits.LOGINS.buckets.pop(key, None)
+    await limits.LOGINS.reset(key)
     current = current_user(request)
 
     def start(c: sqlite3.Connection) -> str:
@@ -250,6 +257,7 @@ async def login(body: Login, request: Request, response: Response) -> dict:
     _set_cookie(response, await db.write(start))
     if current:
         forget(current["id"])
+        shared.current.tell("user", user=current["id"])
     return public(user)
 
 
@@ -265,8 +273,9 @@ async def logout(request: Request, response: Response) -> dict:
     session = session_of(request)
     if session:
         await db.write(lambda c: c.execute("DELETE FROM sessions WHERE token_hash = ?", (session,)))
-        _cache.pop(session, None)
-        await request.app.state.hub.check_access()
+        forget(session=session)
+        request.app.state.hub.end_session(session)
+        shared.current.tell("session", session=session)
     response.delete_cookie(COOKIE, path="/")
     return {"ok": True}
 

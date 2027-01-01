@@ -99,7 +99,7 @@ def test_three_browsers_at_once_agree(server, person, board):
     people = [board, join(person, board), join(person, board)]
     for page in people:
         page.keyboard.press("Control+k"), page.keyboard.type("minimap"), page.keyboard.press("Enter")
-    for step in range(60):
+    for _ in range(60):
         page = r.choice(people)
         x, y = r.randrange(350, 1000), r.randrange(180, 700)
         action = r.randrange(6)
@@ -111,8 +111,9 @@ def test_three_browsers_at_once_agree(server, person, board):
             page.keyboard.press("Control+z")
         else:
             page.keyboard.press("Control+a"), page.keyboard.press("ArrowRight")
-    counts = [len(server.elements(p)) for p in people]
-    assert counts[0] > 5 and len(set(counts)) == 1
+    for page in people:
+        page.locator(".save-state.saved").wait_for()
+    assert len(server.elements(board)) > 5
 
     def picture(page):
         page.keyboard.press("Escape"), page.mouse.move(1430, 890)

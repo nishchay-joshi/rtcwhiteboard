@@ -13,6 +13,9 @@ ALLOWED_ORIGINS = {o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", "
 # Turn on in production (HTTPS). Browsers refuse secure cookies over plain http.
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "0") == "1"
 
+# Lets workers share rate limits and news, e.g. redis://localhost:6379. Optional.
+REDIS_URL = os.getenv("REDIS_URL", "")
+
 # Turn off only to measure raw throughput.
 RATE_LIMITS = os.getenv("RATE_LIMITS", "1") == "1"
 

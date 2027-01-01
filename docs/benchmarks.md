@@ -63,4 +63,4 @@ python -m benchmarks.micro
 ## Not measured
 
 - How throughput grows with more workers: two cores were not enough to tell.
-- The Docker setup: written, but not run.
+- The Docker setup under heavy load. `deploy/smoke.sh` only checks that it works.

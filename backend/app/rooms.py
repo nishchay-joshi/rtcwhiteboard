@@ -8,7 +8,8 @@ really means saved, while thousands of edits share the cost of one commit.
 Each board must live in one worker process. The load balancer takes care of
 that by routing on the board id. If a board ever ends up in two workers, the
 version check in `_save` notices: the losing room closes, its clients reconnect
-and resend whatever was not acknowledged.
+and resend whatever was not acknowledged. With Redis, a worker that opens a
+board also tells the others right away.
 """
 
 import asyncio
@@ -19,7 +20,7 @@ from collections import Counter
 
 import orjson
 
-from . import auth, db, names
+from . import auth, db, names, shared
 from .activity import KEEP, Log, describe
 from .document import Changes, Document, Invalid
 
@@ -264,6 +265,7 @@ class Hub:
         )
         seq = db.one("SELECT MAX(seq) FROM activity WHERE board_id = ?", board)[0] or 0
         room = self.rooms[board] = Room(self, board, row["version"], doc, Log(seq))
+        shared.current.tell("opened", board=board)
         return room
 
     def drop(self, board: str, code: int = NO_ACCESS) -> None:
@@ -278,6 +280,29 @@ class Hub:
         for client in list(room.clients.values()) if room else ():
             if client.user["id"] == user:
                 client.disconnect(NO_ACCESS)
+
+    def end_session(self, session: str) -> None:
+        for room in list(self.rooms.values()):
+            for client in list(room.clients.values()):
+                if client.session == session:
+                    client.disconnect(LOGGED_OUT)
+
+    async def hear(self, news: dict) -> None:
+        """News from another worker. `check_access` would find out too, only later."""
+        kind, board = news["kind"], news.get("board", "")
+        if kind == "connected":
+            auth.forget()
+            await self.check_access()
+        elif kind == "session":
+            auth.forget(session=news["session"])
+            self.end_session(news["session"])
+        elif kind == "user":
+            auth.forget(news["user"])
+        elif kind == "board":
+            await self.check_access(board)
+        elif kind == "opened":
+            # it lives there now: whoever is still here should follow
+            self.drop(board, RESTART)
 
     # ── saving ──
 
@@ -340,10 +365,10 @@ class Hub:
             except sqlite3.Error:
                 log.exception("Housekeeping failed")
 
-    async def check_access(self) -> None:
+    async def check_access(self, board: str | None = None) -> None:
         """Disconnect whoever logged out or was removed, even if another worker handled that."""
         for number, room in enumerate(list(self.rooms.values())):
-            if not room.clients:
+            if not room.clients or board not in (None, room.board):
                 continue
             row = db.one("SELECT version FROM boards WHERE id = ?", room.board)
             if not row:

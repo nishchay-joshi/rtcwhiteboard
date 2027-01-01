@@ -8,7 +8,7 @@ import orjson
 from anyio import to_thread
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from . import db, limits
+from . import db, limits, shared
 from .activity import KEEP, event
 from .auth import User
 from .document import Changes, Document, Invalid, text
@@ -68,7 +68,7 @@ def _read_board(body: bytearray) -> tuple[str, Changes]:
 @router.post("/boards")
 async def create_board(request: Request, user: User) -> Response:
     """Body: {"name": text, "doc": optional document to start from}."""
-    limits.CREATIONS.check(user["id"])
+    await limits.CREATIONS.check(user["id"])
     body = bytearray()
     async for chunk in request.stream():
         body += chunk
@@ -97,6 +97,7 @@ async def delete_board(board_id: str, request: Request, user: User) -> Response:
     require(board_id, user, "owner")
     await db.write(lambda c: c.execute("DELETE FROM boards WHERE id = ?", (board_id,)))
     request.app.state.hub.drop(board_id, NO_ACCESS)
+    shared.current.tell("board", board=board_id)
     return json({"ok": True})
 
 
@@ -151,6 +152,7 @@ async def remove_member(board_id: str, member_id: str, request: Request, user: U
     removed = await db.write(remove)
     if removed and person:
         request.app.state.hub.kick(board_id, member_id)
+        shared.current.tell("board", board=board_id)
         record(request, board_id, user, "left the board" if leaving else "removed", "" if leaving else person["name"])
     return json({"ok": True})
 

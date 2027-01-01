@@ -1,0 +1,59 @@
+# The whole app:  docker compose up --build     then open http://localhost:8080
+
+services:
+  web: # nginx: serves the frontend, sends each board to its worker
+    build: { target: web }
+    ports: ["${PORT:-8080}:80"]
+    networks: [inside]
+    depends_on:
+      app: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "-o", "/dev/null", "http://localhost/"]
+      interval: 10s
+      start_period: 10s
+      start_interval: 1s
+    restart: unless-stopped
+
+  app: # four workers
+    build: { target: app }
+    environment:
+      REDIS_URL: redis://redis:6379
+      COOKIE_SECURE: ${COOKIE_SECURE:-0} # set to 1 once there is HTTPS in front
+      RATE_LIMITS: ${RATE_LIMITS:-1}
+    volumes: ["data:/data"]
+    networks:
+      inside: { ipv4_address: 10.77.0.10 } # nginx looks the address up once, so it has to stay the same
+    depends_on:
+      redis: { condition: service_healthy }
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; [u.urlopen(f'http://127.0.0.1:{p}/health', timeout=3) for p in range(8001, 8005)]"
+      interval: 10s
+      timeout: 15s
+      start_period: 30s
+      start_interval: 1s
+    stop_grace_period: 15s
+    restart: unless-stopped
+
+  redis: # rate limits and news between workers. Nothing in it needs keeping.
+    image: redis:7-alpine
+    # no password or protected mode: only the containers of this network can reach it
+    command: redis-server --protected-mode no --save "" --appendonly no --maxmemory 64mb --maxmemory-policy volatile-ttl
+    networks: [inside]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      start_period: 10s
+      start_interval: 1s
+    restart: unless-stopped
+
+networks:
+  inside:
+    ipam:
+      config: [{ subnet: 10.77.0.0/24 }]
+
+volumes:
+  data: # the database
