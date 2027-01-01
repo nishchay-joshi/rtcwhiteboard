@@ -1,0 +1,2 @@
+# the same line endings everywhere, or files edited on Windows look changed from top to bottom
+* text=auto eol=lf
